@@ -10,7 +10,7 @@ let history = Activity::for_subject(&todo).get().await?;
 // updated by Taylor: title "Buy milk" → "Buy oat milk"
 ```
 
-It works with laravel-rust 0.3 and 0.4, and is tested on PostgreSQL and SQLite.
+It works with laravel-rust 0.2, 0.3, and 0.4, and is tested on PostgreSQL and SQLite.
 
 ## Installing
 
@@ -35,6 +35,12 @@ Application::configure()
                 .causer::<User>(),
         );
     })
+```
+
+On laravel-rust **0.2**, turn on the crate's `laravel-rust-0-2` feature. Version 0.2 writes migrations differently, and the feature gives you the matching migration (without it, the build fails with "`migrate` ... must take `&mut AnyTransaction<'_>`"):
+
+```toml
+laravel-rust-activity-log = { version = "0.1", features = ["laravel-rust-0-2"] }
 ```
 
 Then create its table:

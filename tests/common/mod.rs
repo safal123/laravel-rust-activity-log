@@ -9,7 +9,10 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_activity_log::ActivityLogServiceProvider;
 
+#[cfg(not(feature = "laravel-rust-0-2"))]
 laravel::db::migrations!(fn migrations = "tests/migrations");
+#[cfg(feature = "laravel-rust-0-2")]
+laravel::db::migrations!(fn migrations = "tests/migrations-0.2");
 
 #[model]
 #[derive(Authenticatable)]

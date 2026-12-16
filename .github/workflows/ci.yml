@@ -28,6 +28,7 @@ jobs:
             - uses: Swatinem/rust-cache@v2
             - run: cargo fmt --check
             - run: cargo clippy --all-targets --locked -- -D warnings
+            - run: cargo clippy --all-targets --locked --features laravel-rust-0-2 -- -D warnings
 
     sqlite:
         name: Test on SQLite (laravel-rust ${{ matrix.laravel }})
@@ -35,17 +36,20 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                # The crate supports both: 0.3 from the lock file, 0.4 by upgrading it.
-                laravel: ['0.3', '0.4']
+                # 0.3 from the lock file; 0.2 and 0.4 by changing it. 0.2 needs the crate's 0.2 feature.
+                laravel: ['0.2', '0.3', '0.4']
         steps:
             - uses: actions/checkout@v7
             - uses: dtolnay/rust-toolchain@stable
             - uses: Swatinem/rust-cache@v2
               with:
                   key: laravel-rust-${{ matrix.laravel }}
-            - if: matrix.laravel == '0.4'
-              run: cargo update -p laravel-rust --precise 0.4.0
-            - run: cargo test --all-targets
+            - if: matrix.laravel != '0.3'
+              run: cargo update -p laravel-rust --precise ${{ matrix.laravel }}.0
+            - if: matrix.laravel == '0.2'
+              run: cargo test --all-targets --features laravel-rust-0-2
+            - if: matrix.laravel != '0.2'
+              run: cargo test --all-targets
 
     postgres:
         name: Test on PostgreSQL
