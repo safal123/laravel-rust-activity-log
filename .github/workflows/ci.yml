@@ -1,0 +1,70 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+# A newer push to the same branch or pull request makes an older run pointless.
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: true
+
+env:
+    CARGO_TERM_COLOR: always
+
+jobs:
+    lint:
+        name: Format and lint
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+            - uses: Swatinem/rust-cache@v2
+            - run: cargo fmt --check
+            - run: cargo clippy --all-targets --locked -- -D warnings
+
+    sqlite:
+        name: Test on SQLite (laravel-rust ${{ matrix.laravel }})
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                # The crate supports both: 0.3 from the lock file, 0.4 by upgrading it.
+                laravel: ['0.3', '0.4']
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  key: laravel-rust-${{ matrix.laravel }}
+            - if: matrix.laravel == '0.4'
+              run: cargo update -p laravel-rust --precise 0.4.0
+            - run: cargo test --all-targets
+
+    postgres:
+        name: Test on PostgreSQL
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:17
+                env:
+                    POSTGRES_PASSWORD: postgres
+                ports: ['5432:5432']
+                options: >-
+                    --health-cmd pg_isready
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+        env:
+            TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/activity_log_test
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+            - uses: Swatinem/rust-cache@v2
+            - run: cargo test --all-targets --locked

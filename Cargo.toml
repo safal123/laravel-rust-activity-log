@@ -1,0 +1,29 @@
+[package]
+name = "laravel-rust-activity-log"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "An activity log for Laravel for Rust: record who created, changed, or deleted which record, and log your own events."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/safal123/laravel-rust-activity-log"
+keywords = ["laravel", "activity-log", "audit", "history", "models"]
+categories = ["web-programming", "database"]
+include = ["src/**", "database/**", "build.rs", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE"]
+
+[dependencies]
+laravel-rust = { version = ">=0.3, <0.5", default-features = false, features = ["database"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+
+[dev-dependencies]
+laravel-rust = { version = ">=0.3, <0.5", default-features = false, features = [
+    "database-postgres",
+    "database-sqlite",
+] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+# The crate leaves the database driver to the application; docs.rs needs one to build.
+[package.metadata.docs.rs]
+features = ["laravel-rust/database-postgres"]
