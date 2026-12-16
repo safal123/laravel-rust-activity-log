@@ -2,7 +2,13 @@
 
 All notable changes to `laravel-rust-activity-log` are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate uses [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - Unreleased
+## [0.1.1] - Unreleased
+
+### Added
+
+- Support for laravel-rust 0.2: turn on the `laravel-rust-0-2` feature for a migration written the way 0.2 expects. Apps on 0.3 and 0.4 change nothing.
+
+## [0.1.0] - 2026-12-17
 
 ### Added
 

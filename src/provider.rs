@@ -9,7 +9,11 @@ use laravel::model::Model;
 use crate::causer::RecordCauser;
 use crate::models::{self, LogOptions};
 
+// The same migration for each framework version, which differ in the type a migration takes.
+#[cfg(not(feature = "laravel-rust-0-2"))]
 laravel::db::migrations!(fn migrations = "database/migrations");
+#[cfg(feature = "laravel-rust-0-2")]
+laravel::db::migrations!(fn migrations = "database/migrations-0.2");
 
 type Registration = Arc<dyn Fn(&mut Registrar) + Send + Sync>;
 
