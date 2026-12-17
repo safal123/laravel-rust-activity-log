@@ -19,3 +19,19 @@ pub struct ActivityLogConfig {
     #[env("ACTIVITY_LOG_KEEP_DAYS", default = 365)]
     pub keep_days: u32,
 }
+
+/// Columns no model logs: secrets every app has.
+const ALWAYS_HIDDEN: [&str; 2] = ["password", "remember_token"];
+
+/// Every column that is never logged or shown: `password`, `remember_token`, and the app's
+/// `ACTIVITY_LOG_HIDDEN`.
+pub(crate) fn hidden_columns() -> Vec<String> {
+    let config = laravel::config();
+    let extra = &config.section::<ActivityLogConfig>().hidden;
+
+    ALWAYS_HIDDEN
+        .iter()
+        .map(|&column| column.to_owned())
+        .chain(extra.iter().cloned())
+        .collect()
+}

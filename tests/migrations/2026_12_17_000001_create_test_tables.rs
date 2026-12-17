@@ -27,5 +27,14 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.uuid("id").primary();
             table.string("name");
         })
+        .await?;
+
+    tx.schema()
+        .create("notes", |table| {
+            table.id();
+            table.string("title");
+            table.soft_deletes();
+            table.timestamps();
+        })
         .await
 }

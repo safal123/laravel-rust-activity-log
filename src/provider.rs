@@ -7,6 +7,7 @@ use laravel::foundation::ServiceProvider;
 use laravel::model::Model;
 
 use crate::causer::RecordCauser;
+use crate::draft::{ActivityDraft, Hooks};
 use crate::models::{self, LogOptions};
 
 // The same migration for each framework version, which differ in the type a migration takes.
@@ -31,6 +32,7 @@ type Registration = Arc<dyn Fn(&mut Registrar) + Send + Sync>;
 #[derive(Default)]
 pub struct ActivityLogServiceProvider {
     registrations: Vec<Registration>,
+    hooks: Hooks,
     problems: Vec<String>,
 }
 
@@ -41,12 +43,12 @@ impl ActivityLogServiceProvider {
 
     /// Log `M`'s creates, updates, and deletes.
     pub fn log<M: Model + Send + Sync + 'static>(self) -> Self {
-        self.log_with::<M>(LogOptions::new())
+        self.log_with(LogOptions::<M>::new())
     }
 
     /// Log `M`'s creates, updates, and deletes with `options`.
-    pub fn log_with<M: Model + Send + Sync + 'static>(mut self, options: LogOptions) -> Self {
-        for column in options.unknown_columns::<M>() {
+    pub fn log_with<M: Model + Send + Sync + 'static>(mut self, options: LogOptions<M>) -> Self {
+        for column in options.unknown_columns() {
             self.problems.push(format!(
                 "{} has no column `{column}` to log or leave out.",
                 M::META.name
@@ -55,6 +57,14 @@ impl ActivityLogServiceProvider {
 
         self.registrations
             .push(Arc::new(move |app| models::listen::<M>(app, options.clone())));
+        self
+    }
+
+    /// Changes every activity just before it is saved, such as to add the request's IP
+    /// address. Hooks run in the order they're added, after a model's and an activity's own
+    /// `tap`, and before placeholders in the description are filled in.
+    pub fn before_logging(mut self, hook: impl Fn(&mut ActivityDraft) + Send + Sync + 'static) -> Self {
+        self.hooks.0.push(Arc::new(hook));
         self
     }
 
@@ -81,6 +91,7 @@ impl ServiceProvider for ActivityLogServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
         app.discover(env!("CARGO_CRATE_NAME"));
+        app.instance(self.hooks.clone());
 
         for registration in &self.registrations {
             registration(app);

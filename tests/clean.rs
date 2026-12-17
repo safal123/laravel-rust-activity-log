@@ -1,9 +1,10 @@
 mod common;
 
 use laravel::model::create;
+use laravel::testing::TestCommandResult;
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
-use laravel_rust_activity_log::Activity;
+use laravel_rust_activity_log::{Activity, ActivityLogServiceProvider};
 use serde_json::json;
 
 async fn activity_aged(days: i64, log_name: &str) -> laravel::Result<Activity> {
@@ -114,4 +115,83 @@ async fn the_kept_days_come_from_the_config() -> laravel::Result<()> {
         Ok(())
     })
     .await
+}
+
+/// Runs `command` in a production app with one year-old activity, answering its confirmation
+/// with `confirm` when given, and returns its result and how many activities are left.
+///
+/// The framework only refreshes a database in the `testing` environment, so this app gets a
+/// database file of its own and migrates it.
+async fn in_production(command: &str, confirm: Option<bool>) -> laravel::Result<(TestCommandResult, u64)> {
+    let file = std::env::temp_dir().join(format!("activity-log-{}.sqlite", laravel::str::uuid7()));
+    let database_url = format!("sqlite://{}?mode=rwc", file.display());
+    let app = common::configure_on(&database_url, ActivityLogServiceProvider::new())
+        .with_env("APP_ENV", "production")
+        .create();
+
+    app.command("migrate --force").await.assert_successful();
+    app.scope(async || {
+        assert!(laravel::config().app.env.is_production());
+        activity_aged(400, "default").await?;
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+
+    let mut pending = app.command(command);
+    if let Some(answer) = confirm {
+        pending = pending.expects_confirmation(
+            "Delete activities older than 365 days from the production database?",
+            answer,
+        );
+    }
+    let result = pending.await;
+    let remaining = app.scope(async || Activity::query().count().await).await;
+
+    drop(app);
+    let _ = std::fs::remove_file(&file);
+
+    Ok((result, remaining?))
+}
+
+#[laravel::test]
+async fn in_production_it_cleans_nothing_without_force() -> laravel::Result<()> {
+    let (result, remaining) = in_production("activitylog:clean", None).await?;
+
+    result
+        .assert_failed()
+        .assert_error_output_contains("Not cleaning the activity log in production without --force.");
+    assert_eq!(remaining, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn in_production_force_cleans_without_asking() -> laravel::Result<()> {
+    let (result, remaining) = in_production("activitylog:clean --force", None).await?;
+
+    result.assert_successful();
+    assert_eq!(remaining, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn in_production_answering_yes_cleans() -> laravel::Result<()> {
+    let (result, remaining) = in_production("activitylog:clean", Some(true)).await?;
+
+    result.assert_successful();
+    assert_eq!(remaining, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn in_production_answering_no_cleans_nothing() -> laravel::Result<()> {
+    let (result, remaining) = in_production("activitylog:clean", Some(false)).await?;
+
+    result.assert_failed();
+    assert_eq!(remaining, 1);
+
+    Ok(())
 }
