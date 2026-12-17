@@ -51,6 +51,20 @@ impl Activity {
             .order_by(Self::id.desc())
     }
 
+    /// Activities in any of the logs named `log_names`, newest first.
+    pub fn in_logs<S: AsRef<str>>(log_names: &[S]) -> Builder<Self> {
+        let names: Vec<String> = log_names.iter().map(|name| name.as_ref().to_owned()).collect();
+
+        Self::query()
+            .filter(Self::log_name.is_in(&names))
+            .order_by(Self::id.desc())
+    }
+
+    /// Activities of one kind, such as `updated` or `exported`, newest first.
+    pub fn for_event(event: &str) -> Builder<Self> {
+        Self::query().filter(Self::event.eq(event)).order_by(Self::id.desc())
+    }
+
     /// Activities logged together in one [`batch`](crate::batch), in the order they happened.
     pub fn in_batch(batch_uuid: Uuid) -> Builder<Self> {
         Self::query()
@@ -68,6 +82,13 @@ impl Activity {
     /// logged column for `deleted`.
     pub fn old(&self) -> Option<&Map<String, Value>> {
         self.properties.get("old")?.as_object()
+    }
+
+    /// What changed, column by column, sorted by column name: each column whose value differs
+    /// between [`old`](Self::old) and [`attributes`](Self::attributes). A created model's columns
+    /// have no old value, and a deleted model's have no new one.
+    pub fn changes(&self) -> Vec<AttributeChange> {
+        changes_of(&self.properties)
     }
 
     /// The property stored under `key`, read as a `T`. `None` when it is missing or isn't a `T`.
@@ -88,6 +109,37 @@ impl Activity {
     pub async fn causer<M: Model>(&self, query: Builder<M>) -> laravel::Result<Option<M>> {
         find(query, self.causer_type.as_deref(), self.causer_id.as_deref()).await
     }
+}
+
+/// One column's change, from [`Activity::changes`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttributeChange {
+    pub column: String,
+    /// The value before, or `None` when the column had none, as for a created model.
+    pub old: Option<Value>,
+    /// The value after, or `None` when the column has none, as for a deleted model.
+    pub new: Option<Value>,
+}
+
+fn changes_of(properties: &Value) -> Vec<AttributeChange> {
+    let side = |key: &str| properties.get(key).and_then(Value::as_object);
+    let empty = Map::new();
+    let new = side("attributes").unwrap_or(&empty);
+    let old = side("old").unwrap_or(&empty);
+
+    let mut columns: Vec<&String> = new.keys().chain(old.keys()).collect();
+    columns.sort();
+    columns.dedup();
+
+    columns
+        .into_iter()
+        .map(|column| AttributeChange {
+            column: column.clone(),
+            old: old.get(column).cloned(),
+            new: new.get(column).cloned(),
+        })
+        .filter(|change| change.old != change.new)
+        .collect()
 }
 
 async fn find<M: Model>(query: Builder<M>, morph: Option<&str>, id: Option<&str>) -> laravel::Result<Option<M>> {
@@ -116,7 +168,41 @@ fn parse_key<K: DeserializeOwned>(id: &str) -> Option<K> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_key;
+    use serde_json::json;
+
+    use super::*;
+
+    fn change(column: &str, old: Option<Value>, new: Option<Value>) -> AttributeChange {
+        AttributeChange {
+            column: column.to_owned(),
+            old,
+            new,
+        }
+    }
+
+    #[test]
+    fn changes_pair_old_and_new_values() {
+        let changes = changes_of(&json!({
+            "attributes": { "title": "New", "views": 2 },
+            "old": { "title": "Old", "views": 2 },
+        }));
+
+        assert_eq!(changes, [change("title", Some(json!("Old")), Some(json!("New")))]);
+    }
+
+    #[test]
+    fn changes_of_a_created_or_deleted_model_have_one_side() {
+        let created = changes_of(&json!({ "attributes": { "title": "Hi" } }));
+        let deleted = changes_of(&json!({ "old": { "title": "Hi" } }));
+
+        assert_eq!(created, [change("title", None, Some(json!("Hi")))]);
+        assert_eq!(deleted, [change("title", Some(json!("Hi")), None)]);
+    }
+
+    #[test]
+    fn an_activity_without_changes_has_none() {
+        assert!(changes_of(&json!({ "count": 3 })).is_empty());
+    }
 
     #[test]
     fn integer_keys_are_read_back() {

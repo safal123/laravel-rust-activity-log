@@ -46,6 +46,16 @@ pub struct Document {
     pub name: String,
 }
 
+/// A model that is soft deleted by setting `deleted_at`.
+#[model]
+pub struct Note {
+    pub id: i64,
+    pub title: String,
+    pub deleted_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
 /// A test application that logs `Post` and `Document` and records the logged-in `User`.
 pub fn configure() -> ApplicationBuilder {
     configure_with(
@@ -61,6 +71,11 @@ pub fn configure() -> ApplicationBuilder {
 pub fn configure_with(provider: ActivityLogServiceProvider) -> ApplicationBuilder {
     let database_url = std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned());
 
+    configure_on(&database_url, provider).refresh_database()
+}
+
+/// A test application on `database_url`, whose tables the test creates itself.
+pub fn configure_on(database_url: &str, provider: ActivityLogServiceProvider) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DATABASE_URL", database_url)
@@ -89,7 +104,6 @@ pub fn configure_with(provider: ActivityLogServiceProvider) -> ApplicationBuilde
                     });
                 });
         })
-        .refresh_database()
 }
 
 pub fn create() -> Application {
@@ -107,4 +121,13 @@ pub async fn user(name: &str) -> laravel::Result<User> {
 
 pub async fn post(title: &str) -> laravel::Result<Post> {
     create!(Post { title }).await
+}
+
+pub async fn note(title: &str) -> laravel::Result<Note> {
+    create!(Note { title }).await
+}
+
+/// A test application logging only `Post`, with `options`, and recording the logged-in `User`.
+pub fn create_logging_posts_with(options: laravel_rust_activity_log::LogOptions<Post>) -> Application {
+    configure_with(ActivityLogServiceProvider::new().log_with(options).causer::<User>()).create()
 }

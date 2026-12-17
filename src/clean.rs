@@ -14,6 +14,9 @@ pub async fn clean(
     /// Clean only this log.
     #[arg(long)]
     log: Option<String>,
+    /// Clean in production without asking first, as a scheduled run must.
+    #[arg(long)]
+    force: bool,
     config: Section<ActivityLogConfig>,
     console: &mut Console,
 ) -> laravel::Result<()> {
@@ -23,6 +26,17 @@ pub async fn clean(
         return Err(laravel::Error::msg(
             "Refusing to delete every activity: keep at least 1 day.",
         ));
+    }
+
+    if laravel::config().app.env.is_production() && !force {
+        let question = format!("Delete activities older than {days} days from the production database?");
+
+        // Without a terminal, such as in a scheduled run, the answer is no.
+        if !console.confirm(question).default(false).await? {
+            return Err(laravel::Error::msg(
+                "Not cleaning the activity log in production without --force.",
+            ));
+        }
     }
 
     let cutoff: Timestamp = (laravel::now() - i64::from(days).days()).into();

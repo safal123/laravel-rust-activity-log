@@ -5,9 +5,16 @@
 Keep a history of what happens in your [Laravel for Rust](https://laravel.com/rust) application: who created, changed, or deleted which record, with the old and new values, plus anything else you choose to log.
 
 ```rust
-let history = Activity::for_subject(&todo).get().await?;
-// created by Taylor: title "Buy milk"
-// updated by Taylor: title "Buy milk" → "Buy oat milk"
+for activity in todo.activities().get().await? {
+    println!("{}", activity.description);
+    for change in activity.changes() {
+        println!("  {}: {:?} → {:?}", change.column, change.old, change.new);
+    }
+}
+// Todo "Buy oat milk" was updated by Taylor
+//   title: Some("Buy milk") → Some("Buy oat milk")
+// Todo "Buy milk" was created by Taylor
+//   title: None → Some("Buy milk")
 ```
 
 It works with laravel-rust 0.2, 0.3, and 0.4, and is tested on PostgreSQL and SQLite.
@@ -40,7 +47,7 @@ Application::configure()
 On laravel-rust **0.2**, turn on the crate's `laravel-rust-0-2` feature. Version 0.2 writes migrations differently, and the feature gives you the matching migration (without it, the build fails with "`migrate` ... must take `&mut AnyTransaction<'_>`"):
 
 ```toml
-laravel-rust-activity-log = { version = "0.1", features = ["laravel-rust-0-2"] }
+laravel-rust-activity-log = { version = "0.2", features = ["laravel-rust-0-2"] }
 ```
 
 Then create its table:
@@ -58,11 +65,13 @@ That's it. Every create, update, and delete of a `Todo` is now logged, along wit
 | Creating a record | `created` | `attributes`: every column |
 | Updating a record | `updated` | `attributes`: the new values, and `old`: the previous values, of the changed columns only |
 | Deleting a record | `deleted` | `old`: every column, so you can see what was deleted |
+| Soft deleting a record (setting `deleted_at`) | `deleted` | `attributes` and `old` of the changed columns, as for an update |
+| Restoring a soft-deleted record (clearing `deleted_at`) | `restored` | `attributes` and `old` of the changed columns, as for an update |
 
 A few things keep the log useful:
 
 - **Secrets are never logged.** `password` and `remember_token` are always left out. Add more columns for every model with `ACTIVITY_LOG_HIDDEN`, or for one model with `except` (below).
-- **Updates that change nothing aren't logged.** Saving a record without changing a logged column, or changing only `updated_at`, writes no entry.
+- **Updates that change nothing aren't logged.** Saving a record without changing a logged column, or changing only `updated_at`, writes no entry. `updated_at` itself is never stored in an update, since every update changes it.
 - **An entry is saved together with its change.** It is written right when the change is, inside the same transaction, so if the transaction rolls back, the entry goes with it. If writing the entry fails, the write returns that error, and inside a transaction the change rolls back too.
 - **Any key type works.** Integer, UUID, ULID, and string keys are all stored as text.
 
@@ -79,11 +88,42 @@ ActivityLogServiceProvider::new()
             .in_log("posts")                       // a separate log for posts
             .only(["title", "status"])             // log only these columns
             .except(["internal_notes"])            // never log these columns
-            .events([ModelEvent::Created, ModelEvent::Deleted]), // skip updates
+            .events([ModelEvent::Created, ModelEvent::Deleted]), // skip updates and restores
     )
 ```
 
+| Option | What it does |
+| --- | --- |
+| `in_log("posts")` | Writes this model's activities to their own log. |
+| `only([..])` | Logs only these columns. An update that changes none of them isn't logged. |
+| `except([..])` | Never logs these columns. |
+| `events([..])` | Logs only these of `Created`, `Updated`, `Deleted`, and `Restored`. |
+| `skip_if_only_changed([..])` | Skips an update when only these columns changed, such as a `views` counter. Changed along with something else, they're logged. |
+| `log_all_columns()` | Stores every logged column in an update, not only the changed ones, so each entry holds the whole record. |
+| `log_empty_changes()` | Logs an update even when no logged column changed. |
+| `describe(..)` | Writes each entry's description ([below](#readable-descriptions)). |
+| `tap(..)` | Changes each entry before it's saved, with the model at hand ([below](#changing-activities-before-theyre-saved)). |
+
 If you name a column the model doesn't have, the app refuses to start and tells you which one, so a typo can't quietly stop a column from being hidden.
+
+### Readable descriptions
+
+By default, a model activity's description is its event: `created`, `updated`, `deleted`, or `restored`. Write your own with `describe`, which gets the event and the model:
+
+```rust
+LogOptions::new().describe(|event, todo: &Todo| format!("Todo \"{}\" was {event} by :causer.name", todo.title))
+// Todo "Buy milk" was updated by Taylor
+```
+
+Any description, including your own activities', may use placeholders, filled in when the entry is saved:
+
+| Placeholder | Filled in with |
+| --- | --- |
+| `:subject.<column>` | A column of the record the activity is about, such as `:subject.title` |
+| `:causer.<column>` | A column of who did it, such as `:causer.name` |
+| `:properties.<key>` | One of the activity's properties, such as `:properties.count`. Use dots for nested values: `:properties.order.total`. |
+
+A placeholder with no value, such as `:causer.name` when no one is logged in, is left as written. Hidden columns, such as `:causer.password`, are never filled in.
 
 ### What isn't logged
 
@@ -96,15 +136,34 @@ Encrypted columns are logged as their encrypted text. Leave them out with `excep
 
 ## Reading the log
 
-`Activity` is a model, and each helper returns a query you can narrow, sort, or paginate further:
+Every model can read its own history once `HasActivity` is in scope:
+
+```rust
+use laravel_rust_activity_log::HasActivity;
+
+todo.activities().get().await?;                    // everything that happened to this todo
+user.activities_as_causer().paginate(20).await?;   // everything this user did
+```
+
+`Activity` is a model, and each helper returns a query, newest first, that you can narrow, sort, or paginate further:
 
 ```rust
 use laravel_rust_activity_log::Activity;
 
-Activity::for_subject(&todo).get().await?;       // everything that happened to this todo
-Activity::caused_by(&user).paginate(20).await?;  // everything this user did
-Activity::in_log("orders").get().await?;         // one log
-Activity::in_batch(uuid).get().await?;           // one batch (below)
+Activity::for_subject(&todo).get().await?;            // same as todo.activities()
+Activity::caused_by(&user).get().await?;              // same as user.activities_as_causer()
+Activity::in_log("orders").get().await?;              // one log
+Activity::in_logs(&["orders", "invoices"]).get().await?; // several logs
+Activity::for_event("updated").get().await?;          // one kind of activity
+Activity::in_batch(uuid).get().await?;                // one batch, oldest first (below)
+```
+
+With `ActivityQuery` in scope, the same filters combine on any activity query:
+
+```rust
+use laravel_rust_activity_log::{ActivityQuery, HasActivity};
+
+let renames_by_ada = todo.activities().for_event("updated").caused_by(&ada).get().await?;
 ```
 
 Each `Activity` has:
@@ -112,6 +171,7 @@ Each `Activity` has:
 | Field or method | What it holds |
 | --- | --- |
 | `description`, `event`, `log_name`, `created_at` | What happened, and when |
+| `changes()` | What changed, one `AttributeChange { column, old, new }` per column. `old` is `None` for a created record and `new` is `None` for a deleted one. |
 | `attributes()`, `old()` | The new and previous column values, for model activities |
 | `property::<T>("key")` | One of the properties you stored, read as a `T` |
 | `subject(Todo::query())` | Loads the record the activity is about, or `None` if it's been deleted |
@@ -121,7 +181,7 @@ For example, a todo's history page:
 
 ```rust
 pub async fn show(todo: Todo) -> laravel::Result<Page> {
-    let activities = Activity::for_subject(&todo).limit(20).get().await?;
+    let activities = todo.activities().limit(20).get().await?;
 
     Ok(inertia::render("Todos/Show", props! { todo, activities }))
 }
@@ -143,7 +203,14 @@ activity()
     .await?;
 ```
 
-The logged-in user is the causer. Use `.caused_by(&user)` to name someone else, or `.caused_by_nobody()` for something the system did on its own. `with_properties(value)` stores every field of a struct or JSON object at once.
+The logged-in user is the causer. Use `.caused_by(&user)` to name someone else, or `.caused_by_nobody()` for something the system did on its own. The description may use [placeholders](#readable-descriptions), such as `:subject.number`.
+
+| Method | What it does |
+| --- | --- |
+| `with_properties(value)` | Stores every field of a struct or JSON object at once. |
+| `with_changes(attributes, old)` | Records a change the way model activities do, so `changes()` can read it. Pass `()` for an empty side. |
+| `created_at(timestamp)` | Backdates the entry, such as for an import of older history. |
+| `tap(\|draft\| ..)` | Changes the entry just before it's saved. |
 
 `log` returns the saved `Activity`, or `None` when the activity log is turned off.
 
@@ -161,6 +228,23 @@ caused_by(&admin, async {
 })
 .await;
 ```
+
+## Changing activities before they're saved
+
+Three hooks can change an entry before it's saved. Each gets an `ActivityDraft`, whose fields (`description`, `log_name`, `event`, `properties`, and the rest) you may change:
+
+```rust
+ActivityLogServiceProvider::new()
+    // for one model, with the model at hand
+    .log_with::<Todo>(LogOptions::new().tap(|draft, todo| draft.set_property("list", todo.list_id)))
+    // for every activity
+    .before_logging(|draft| draft.set_property("app_version", env!("CARGO_PKG_VERSION")))
+
+// for one activity
+activity().tap(|draft| draft.log_name = "imports".into()).log("Imported").await?;
+```
+
+They run in that order: the model's `tap`, the activity's own `tap`, then the `before_logging` hooks in the order you added them. Placeholders are filled in after all of them, so hooks may use them too.
 
 ## Grouping activities
 
@@ -200,12 +284,12 @@ laravel activitylog:clean --days 30    # older than 30 days
 laravel activitylog:clean --log orders # only the orders log
 ```
 
-To run it every day, add it to your schedule in `src/console/mod.rs`:
+In production (`APP_ENV=production`), it asks before deleting anything, and does nothing when no one can answer, such as in a scheduled run. Pass `--force` to clean without asking. To run it every day, add it to your schedule in `src/console/mod.rs`:
 
 ```rust
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
-    schedule.command("activitylog:clean").daily();
+    schedule.command("activitylog:clean --force").daily();
 }
 ```
 
@@ -229,7 +313,7 @@ The migration creates `activity_log`:
 | `id` | The activity's ID |
 | `log_name` | Which log it belongs to |
 | `description` | What happened, in words |
-| `event` | `created`, `updated`, `deleted`, or your own event name |
+| `event` | `created`, `updated`, `deleted`, `restored`, or your own event name |
 | `subject_type`, `subject_id` | The record it's about, such as `todo` and `42` |
 | `causer_type`, `causer_id` | Who did it, such as `user` and `7` |
 | `properties` | JSON: `attributes`, `old`, and your own properties |
