@@ -17,8 +17,6 @@ for activity in todo.activities().get().await? {
 //   title: None → Some("Buy milk")
 ```
 
-It follows [spatie/laravel-activitylog](https://spatie.be/docs/laravel-activitylog) closely, so if you know that package, you know this one. See [Coming from spatie/laravel-activitylog](#coming-from-spatielaravel-activitylog).
-
 It works with laravel-rust 0.2, 0.3, and 0.4, and is tested on PostgreSQL and SQLite.
 
 ## Installing
@@ -321,32 +319,6 @@ The migration creates `activity_log`:
 | `properties` | JSON: `attributes`, `old`, and your own properties |
 | `batch_uuid` | The batch it was logged in |
 | `created_at` | When it happened |
-
-## Coming from spatie/laravel-activitylog
-
-| spatie/laravel-activitylog | This crate |
-| --- | --- |
-| `use LogsActivity` + `getActivitylogOptions()` | `.log_with::<Model>(LogOptions::new()..)` on the provider |
-| `logOnly`, `logExcept`, `default_except_attributes` | `only`, `except`, `ACTIVITY_LOG_HIDDEN` |
-| `logOnlyDirty()` | The default. `log_all_columns()` turns it off. |
-| `dontLogEmptyChanges()` / `logEmptyChanges()` | The default / `log_empty_changes()` |
-| `dontLogIfAttributesChangedOnly([..])` | `skip_if_only_changed([..])` |
-| `$recordEvents` | `events([..])` |
-| `useLogName` | `in_log` |
-| `setDescriptionForEvent` | `describe(\|event, model\| ..)` |
-| `:subject.x`, `:causer.x`, `:properties.x` placeholders | The same |
-| `beforeActivityLogged`, `tap`, `Activity::beforeLogging` | `LogOptions::tap`, `activity().tap`, `before_logging` |
-| `activity()->performedOn()->causedBy()->withProperties()->log()` | `activity().performed_on().caused_by().with_properties().log()` |
-| `causedByAnonymous`, `withChanges`, `createdAt`, `event` | `caused_by_nobody`, `with_changes`, `created_at`, `event` |
-| `Activity::defaultCauser($user, fn)` | `caused_by(&user, async { .. })` |
-| `withoutLogging(fn)`, `ACTIVITYLOG_ENABLED` | `without_logging(async { .. })`, `ACTIVITY_LOG_ENABLED` |
-| `$model->activities`, `activitiesAsCauser` | `model.activities()`, `activities_as_causer()` |
-| `forSubject`, `causedBy`, `inLog`, `forEvent` | The same, in snake case |
-| `attribute_changes` | `attributes()`, `old()`, and `changes()` |
-| A `batch_uuid` column you add yourself | Built in: `batch(async { .. })` and `in_batch` |
-| `activitylog:clean {log} --days --force` | `activitylog:clean --log --days --force` |
-
-Not carried over: logging related models' columns (`user.name` in `logOnly`), pivot models, buffering entries until after the response (entries are saved in the write's transaction instead), and a custom activity model or table.
 
 ## License
 

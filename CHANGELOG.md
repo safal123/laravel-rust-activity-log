@@ -4,7 +4,7 @@ All notable changes to `laravel-rust-activity-log` are listed here. The format f
 
 ## [0.2.0] - Unreleased
 
-Closer to spatie/laravel-activitylog: readable entries, easier queries, more options, and hooks.
+Readable entries, easier queries, more options, and hooks.
 
 ### Added
 
