@@ -26,10 +26,18 @@ async fn for_subject_finds_a_records_activities_newest_first(_app: Application) 
 #[laravel::test(app = common::create)]
 async fn for_subject_tells_models_with_the_same_key_apart(_app: Application) -> laravel::Result<()> {
     let post = common::post("Hello").await?;
-    let user = common::user("Taylor").await?;
+    // A user with the same key as the post. Counters don't restart between tests on every
+    // database, so the key is given rather than hoped for.
+    let user = create!(User {
+        id: post.id,
+        name: "Taylor",
+        email: "taylor@example.com",
+        password: "password",
+    })
+    .await?;
     activity().performed_on(&user).log("About the user").await?;
 
-    // The post and the user may share a key, but they are different subjects.
+    // The post and the user share a key, but they are different subjects.
     let descriptions: Vec<_> = Activity::for_subject(&post)
         .get()
         .await?
@@ -38,7 +46,7 @@ async fn for_subject_tells_models_with_the_same_key_apart(_app: Application) -> 
         .collect();
 
     assert_eq!(descriptions, ["created"]);
-    assert_eq!(post.id, user.id, "both tables start counting at the same key");
+    assert_eq!(post.id, user.id);
 
     Ok(())
 }
